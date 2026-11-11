@@ -48,7 +48,7 @@ visible Playing activity automatically. Members can use `/activity unshare`
 to keep their history private or `/activity opt-out` to erase it and stop tracking.
 `/activity share` resumes public sharing. The board shows four sessions per page
 with a sort menu and navigation buttons. Presence changes trigger a refresh
-after a short delay, and the bot also checks the board every 15 seconds.
+after a short delay. The board also refreshes its last update time every 30 minutes.
 Each session displays a token. Members with **Manage Server** can use
 `/activity delete tokens:` with one or more tokens separated by spaces or commas.
 

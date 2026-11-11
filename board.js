@@ -11,7 +11,7 @@ const timestamp = time => `<t:${Math.floor(time / 1000)}:f>`;
 
 export function stampBoardUpdate(message, now = Date.now(), offline = false) {
     const time = Math.floor(now / 1000);
-    const cadence = offline ? '' : ' · Updates every 15 seconds';
+    const cadence = offline ? '' : ' · Updates every 30 minutes';
     const updateLine = `-# Last update: <t:${time}:T> (<t:${time}:R>)${cadence}`;
     const embed = message.embeds[0];
     embed.description = embed.description.replace('\n\n', `\n${updateLine}\n\n`);

@@ -172,8 +172,9 @@ setInterval(() => {
     } catch (error) {
         console.error('Could not save bot heartbeat:', error.message);
     }
-    void refreshBoard(true);
+    void refreshBoard();
 }, 15000).unref();
+setInterval(() => void refreshBoard(true), 30 * 60 * 1000).unref();
 setInterval(() => {
     const now = Date.now();
     if (shuttingDown || !client.isReady() || now < pausedUntil) return;
