@@ -1,101 +1,47 @@
-# Discord game activity database
+# Discord Game Activity Tracker
 
-A Discord bot for a single server that lets members keep a personal log of
-visible Playing activities. Each record stores a Discord user ID, game name,
-start timestamp, and detected end time when available. SQLite fits this project because one bot process can use
-a local file while still supporting SQL joins, foreign keys, and transactions.
+โปรเจกต์วิชาฐานข้อมูลที่ใช้บอท Discord บันทึกว่าใครเล่นเกมอะไร เริ่มเมื่อไร และหยุดเมื่อไร บอทเก็บข้อมูลใน SQLite แล้วแสดงบนบอร์ดในเซิร์ฟเวอร์ เปิดบอร์ดด้วย `/activity board` เพื่อดูรายการ เรียงลำดับ หรือเปลี่ยนหน้า
 
-## Run the SQL demonstration
+## บอทนับเวลาอย่างไร
 
-With Node.js 24 or newer, run these commands in PowerShell:
+1. เมื่อ Discord แจ้งว่ามีคนเล่นเกม บอทรอให้เห็นสถานะเกมเดิมต่อเนื่อง **30 วินาที** ก่อนบันทึก ถ้าเกมหายก่อนครบเวลา ก็ไม่สร้างรายการ
+2. ถ้าเปลี่ยนห้องหรือด่านแล้ว Discord ส่งเวลาเริ่มใหม่ บอทยังใช้เซสชันเดิม ตราบใดที่ยังเห็นว่าเป็นเกมเดียวกัน
+3. ถ้าสถานะเกมหาย บอทรอ **1 นาที** เผื่อเกมเดิมกลับมา ถ้าไม่กลับมา จะใช้เวลาที่สถานะหายครั้งแรกเป็นเวลาจบ ถ้าเปลี่ยนเป็นเกมหรือกิจกรรมอื่นที่บอทรู้จัก บอทปิดเซสชันเดิมทันที
+4. ถ้าเกมเริ่มก่อนบอทเห็นสถานะ บอร์ดแสดง **Started before tracking** ถ้าบอทหยุดกลางคัน บอร์ดแสดง **Bot went offline** หรือ **Bot stopped** และใช้ **Unknown** สำหรับเวลาที่เล่นทั้งหมด
+
+บอทใช้สถานะที่สมาชิกแชร์ให้เซิร์ฟเวอร์เห็น สำหรับ Outplayed, Medal และ Twitch บอทพยายามอ่านชื่อเกมจากข้อมูลกิจกรรม ถ้าระบุชื่อไม่ได้จะแสดง **N/A** เวลาที่แอปเหล่านี้รายงานอาจเป็นเวลาของแอปหรือสตรีม
+
+## ทดลองและนำเสนอ
+
+เปิด PowerShell ในโฟลเดอร์โปรเจกต์ ติดตั้ง Node.js 24 ขึ้นไป แล้วรัน
 
 ```powershell
 npm.cmd ci
 npm.cmd run demo
 ```
 
-The demo runs the same schema and event ingestion code as the bot against an
-in-memory SQLite database. It creates ten synthetic sessions, reads them with a
-join, updates one start time, and deletes one session. It also verifies
-duplicate handling, server and opt-in filtering, a rejected foreign-key insert,
-and deletion of a participant's history. The output shows expected and actual
-values. Use this output in course materials.
+เดโมใช้ฐานข้อมูลชั่วคราวและข้อมูลตัวอย่าง 10 เซสชัน ลำดับที่ใช้พูดตอนนำเสนอได้มีดังนี้
 
-## Connect to Discord
+| ขั้น | สิ่งที่เปิดให้ดู | ประเด็นที่อธิบาย |
+| --- | --- | --- |
+| 1 | [schema.sql](schema.sql) | สมาชิกหนึ่งคนมีหลายเซสชันได้ และแต่ละเซสชันอ้างถึงเกมหนึ่งรายการ |
+| 2 | [database.js](database.js) | เหตุผลที่รอ 30 วินาทีก่อนเพิ่มข้อมูล และวิธีรวมการเปลี่ยนห้องเป็นเซสชันเดิม |
+| 3 | [demo.js](demo.js) และผลใน PowerShell | เพิ่ม 10 เซสชัน อ่านข้อมูลด้วย JOIN แก้เวลาเริ่ม และลบหนึ่งเซสชัน จากนั้นลองเพิ่มเซสชันที่อ้างถึงสมาชิกที่ไม่มีในฐานข้อมูล |
+| 4 | บอร์ดจาก `/activity board` | แสดงผลที่คนในเซิร์ฟเวอร์เห็นจริง พร้อมตัวอย่างสถานะและการค้นเซสชันด้วย Token |
 
-1. Create a bot application in the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Enable **Presence Intent** on the application's **Bot** page. Install the
-   application in your test server with the `bot` and `applications.commands`
-   scopes. The bot needs no administrator permission.
-3. In Discord, enable Developer Mode and copy the test server ID. Copy
-   `.env.example` to `.env`, then set `DISCORD_GUILD_ID` and `DISCORD_TOKEN` locally.
-4. Run `npm.cmd start`. The bot creates the SQLite database on startup. On
-   Windows it defaults to `%LOCALAPPDATA%\discord-game-activity\activity.sqlite`.
-5. In the configured server, run `/activity board`, start a game that Discord
-   displays as Playing, and check the board for the new session.
+## โครงสร้างฐานข้อมูล
 
-Members with **Manage Server** can use `/database clear` to delete session
-history, with optional `date:YYYY-MM-DD` for sessions started on that day in
-Bangkok time. Use `/database update` to refresh the board or
-`/database pause time:30m` to pause recording until the duration elapses.
-
-## Public activity board
-
-Run `/activity board` in a server text channel everyone can view. The bot needs
-**View Channel** and **Send Messages** in that channel. The first invocation
-posts the board, and later invocations link to the same message. The bot adds
-visible Playing activity automatically. Members can use `/activity unshare`
-to keep their history private or `/activity opt-out` to erase it and stop tracking.
-`/activity share` resumes public sharing. The board shows four sessions per page
-with a sort menu and navigation buttons. Presence changes trigger a refresh
-after a short delay, and the bot also checks the board every 15 seconds.
-Each session displays a token. Members with **Manage Server** can use
-`/activity delete tokens:` with one or more tokens separated by spaces or commas.
-
-The five fields show Username, Activity, Start, End, and Time.
-An activity already in progress when the bot or member starts tracking is shown
-as **Started before tracking**. While active, End and Time show **Still Playing**.
-When it stops, the end time is recorded and the full duration remains
-unknown. For starts tracked from the beginning, the final duration is shown.
-
-The operator can read the local SQLite file. Keep that file and the bot token
-private. For an actual deployment, publish an app privacy policy that explains
-the data collected and how members can remove it, as described in the
-[Discord Developer Terms](https://support-dev.discord.com/hc/en-us/articles/8562894815383-Discord-Developer-Terms-of-Service).
-
-## Workflow
-
-```mermaid
-flowchart LR
-    A[Discord presence update] --> B{Configured server and opted-in member?}
-    B -->|Yes| C{New visible Playing activity?}
-    C -->|Yes| D[Write game and session in one SQLite transaction]
-    D --> E[Member views shared sessions on the activity board]
-    E --> F[Member can erase their history using /activity opt-out]
-```
-
-A session uses the game-provided start timestamp when present. Otherwise the bot
-uses the time Discord added the activity to the user's presence. The source is
-stored with each row. Games must be visible to Discord and produce a presence
-update or appear in a presence snapshot. Following a disconnect, the bot waits
-for a new presence observation before claiming a session is still active.
-An offline status or a snapshot that no longer shows the activity can supply
-an estimated end. When Discord resets the timestamp for the same game,
-the bot keeps the original session. A new activity must stay visible for
-30 seconds before it is recorded. If activity disappears, the bot waits
-60 seconds for it to return. After that, the end time is the first time the
-activity disappeared. Switching activity closes the previous session.
-
-## ER diagram
+เลือก SQLite เพราะบอทหนึ่งตัวใช้ไฟล์เดียวได้และยังใช้ SQL, JOIN, foreign key และ transaction ได้ ในโปรเจกต์นี้ใช้ transaction ตอนเพิ่มเกมและเซสชัน เพื่อให้ทั้งสองรายการถูกบันทึกพร้อมกัน
 
 ```mermaid
 erDiagram
-    PARTICIPANTS ||--o{ GAME_SESSIONS : records
+    PARTICIPANTS ||--o{ GAME_SESSIONS : plays
     GAMES ||--o{ GAME_SESSIONS : identifies
     PARTICIPANTS {
         text guild_id PK
         text user_id PK
         integer opted_in_at
+        integer shared_at
     }
     GAMES {
         text name PK
@@ -105,55 +51,41 @@ erDiagram
         text guild_id FK
         text user_id FK
         text game_name FK
-        integer presence_created_at
         integer started_at
-        text start_source
+        integer ended_at
+        text token UK
     }
 ```
 
-## Data dictionary
+- `participants` ใช้รหัสเซิร์ฟเวอร์กับรหัสผู้ใช้เป็นคีย์คู่ `shared_at` จะว่างเมื่อสมาชิกเลือกเก็บประวัติไว้เป็นส่วนตัว
+- `games` เก็บชื่อเกมที่เซสชันต่าง ๆ ใช้อ้างอิงร่วมกัน
+- `game_sessions` เก็บเวลาเริ่ม เวลาจบ และ Token ของแต่ละเซสชัน `ended_at` จะว่างระหว่างที่เซสชันยังเปิดอยู่
+- `activity_boards`, `activity_settings` และ `bot_heartbeat` เก็บตำแหน่งบอร์ด เวลาพักการบันทึก และเวลาล่าสุดที่บอทออนไลน์ ตารางอื่นใน [schema.sql](schema.sql) รองรับการหยุดเก็บข้อมูลและการลบเซสชันที่ยังเล่นอยู่
 
-All fields are required. Timestamps use Unix milliseconds. Discord IDs use
-text so JavaScript can preserve every digit.
+เวลาในฐานข้อมูลเป็น Unix milliseconds ส่วนรหัส Discord เก็บเป็นข้อความเพื่อรักษาตัวเลขทุกหลัก
 
-| Table | Column | Type | Key or constraint | Meaning |
-| --- | --- | --- | --- | --- |
-| participants | guild_id | TEXT | Composite PK | Discord server ID |
-| participants | user_id | TEXT | Composite PK | Discord member's user ID |
-| participants | opted_in_at | INTEGER | Required | Time the member first enabled logging |
-| participants | shared_at | INTEGER | Nullable | Time the member enabled public sharing |
-| games | name | TEXT | PK, nonblank | Display name from the Playing activity |
-| game_sessions | session_id | INTEGER | PK | SQLite row ID |
-| game_sessions | guild_id | TEXT | Composite FK to participants | Server where the member opted in |
-| game_sessions | user_id | TEXT | Composite FK to participants | Member whose activity was recorded |
-| game_sessions | game_name | TEXT | FK to games.name | Game shown in Discord |
-| game_sessions | presence_created_at | INTEGER | Part of unique constraint | Time Discord added the activity to the presence |
-| game_sessions | started_at | INTEGER | Required | Start time from the source below |
-| game_sessions | start_source | TEXT | game or presence | Whether the timestamp came from the game or presence creation |
-| game_sessions | first_seen_at | INTEGER | Nullable | Time session tracking first saw the game. Null for legacy start-only rows |
-| game_sessions | last_seen_at | INTEGER | Nullable | Most recent confirmation that the activity was visible |
-| game_sessions | ended_at | INTEGER | Nullable | Observed end, when available |
-| game_sessions | token | TEXT | Unique | Code shown on the board for targeted deletion |
-| game_sessions | played_before | INTEGER | 0 or 1 | Whether the session was already in progress when tracking started |
-| game_sessions | end_estimated | INTEGER | 0 or 1 | Whether an offline or snapshot observation supplied the end |
-| activity_boards | guild_id | TEXT | PK | Server that owns the live board |
-| activity_boards | channel_id | TEXT | Required | Discord channel containing the board |
-| activity_boards | message_id | TEXT | Required | Discord message updated by the bot |
+## รันบอทในเซิร์ฟเวอร์ทดสอบ
 
-The unique constraint covers server ID, user ID, game name, and presence
-creation time. Deleting a participant cascades to their sessions. Game titles
-form a shared catalog.
+1. สร้างแอปใน [Discord Developer Portal](https://discord.com/developers/applications) เปิด **Presence Intent** และติดตั้งบอทในเซิร์ฟเวอร์ทดสอบด้วย scopes `bot` และ `applications.commands`
+2. คัดลอก `.env.example` เป็น `.env` แล้วใส่ `DISCORD_TOKEN` และ `DISCORD_GUILD_ID` เก็บไฟล์นี้ไว้ในเครื่อง
+3. รัน `npm.cmd start` แล้วใช้ `/activity board` ในช่องที่บอทมีสิทธิ์ View Channel, Send Messages และ Embed Links
+4. เปิดเกมที่ Discord แสดงเป็น Playing ค้างไว้อย่างน้อย 30 วินาที แล้วดูผลบนบอร์ด
 
-## Assignment materials
+บน Windows บอทเก็บไฟล์ไว้ที่ `%LOCALAPPDATA%\discord-game-activity\activity.sqlite` ตามค่าเริ่มต้น ส่วนบน Railway ให้ตั้ง `ACTIVITY_DB` เป็นพาธบน persistent volume และใช้ Node.js 24 ขึ้นไป [Railway Volumes](https://docs.railway.com/volumes/reference)
 
-Use `schema.sql` for the physical database design, `database.js` for ingestion
-and database setup, and `demo.js` for the SQL operations and verification
-results. The assignment separately calls for an A4 PDF report and a 16:9
-presentation with a live demonstration. Use synthetic IDs and game names for
-the presentation, screenshots, and report.
+| คำสั่ง | ใช้ทำอะไร |
+| --- | --- |
+| `/activity board` | สร้างบอร์ดหรือเปิดลิงก์ไปยังบอร์ดเดิม |
+| `/activity share` และ `/activity unshare` | เปิดหรือปิดการแสดงเซสชันของตัวเองบนบอร์ด |
+| `/activity opt-out` | หยุดเก็บและลบประวัติของตัวเอง |
+| `/activity delete tokens:` | ลบเซสชันตาม Token บนบอร์ด ต้องมีสิทธิ์ Manage Server |
+| `/database clear` | ลบประวัติทั้งหมด หรือระบุ `date:` เป็นวันที่เริ่มเซสชันตามเวลาไทย ต้องมีสิทธิ์ Manage Server |
+| `/database update` | รีเฟรชบอร์ดทันที ต้องมีสิทธิ์ Manage Server |
+| `/database pause time:30m` | พักการบันทึก 30 นาที ต้องมีสิทธิ์ Manage Server |
 
-Technical references
+## แหล่งอ้างอิงสำหรับสไลด์
 
-- [Discord activity fields](https://discord.js.org/docs/packages/discord.js/main/GatewayActivity%3AInterface)
-- [Discord privileged intents](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents)
-- [Node.js SQLite API](https://nodejs.org/api/sqlite.html)
+- ข้อมูลกิจกรรมที่ Discord ส่งให้บอท เช่น ชื่อเกม ประเภท และเวลาเริ่ม [Discord Gateway Activity Object](https://discord.com/developers/docs/events/gateway-events#activity-object)
+- สิทธิ์ที่ใช้รับการเปลี่ยนสถานะ [Discord Privileged Intents](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents)
+- API ที่โปรเจกต์ใช้เปิดไฟล์ฐานข้อมูลและรัน SQL [Node.js SQLite API](https://nodejs.org/api/sqlite.html)
+- วิธีที่ SQLite ตรวจความสัมพันธ์ระหว่างตาราง [SQLite Foreign Key Support](https://www.sqlite.org/foreignkeys.html)

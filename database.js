@@ -21,7 +21,7 @@ function gameActivity(activity) {
     const reportedGame = details.map(value => value?.trim()
         .match(/^(?:just played|(?:now\s+)?playing|streaming)\s*:?\s+(.+)$/i)?.[1]?.trim())
         .find(Boolean);
-    // Twitch puts its category in state. Details can be a free-form stream title.
+    // สำหรับ Twitch ช่อง state ใช้บอกหมวดเกม ส่วน details อาจเป็นชื่อสตรีมที่ตั้งเอง
     const category = reportedGame || (twitch ? activity.state?.trim() : '');
     const nonGame = /^(?:n\/a|none|unknown|just chatting|irl|music|art|talk shows & podcasts|special events)$/i;
     return { ...activity, name: category && !nonGame.test(category) ? category : 'N/A', direct: false };
@@ -131,6 +131,7 @@ export function saveBotHeartbeat(db, guildId, now = Date.now()) {
 }
 
 export function closeInterruptedSessions(db, guildId, stoppedAt) {
+    // ถ้าบอทปิดกะทันหัน ใช้เวลาล่าสุดที่บอทออนไลน์เป็นค่าประมาณ
     const reason = stoppedAt === undefined ? 'bot_offline' : 'bot_shutdown';
     const lastOnline = stoppedAt ?? db.prepare('SELECT last_online_at FROM bot_heartbeat WHERE guild_id = ?')
         .get(guildId)?.last_online_at;
@@ -245,12 +246,14 @@ export function recordPresence(db, guildId, presence, { now = Date.now(), online
             recordedGames.add(gameKey);
             const existing = active.find(session => session.game_name.toLowerCase() === gameKey);
             if (existing) {
+                // เปลี่ยนห้องหรือด่านในเกมเดิม ให้เก็บเวลาเริ่มเดิมไว้
                 resumeSession.run(now, existing.session_id);
                 pendingStarts?.delete(gameKey);
                 continue;
             }
             let firstActivity = activity;
             let firstSeenAt = now;
+            // รอให้เห็นเกมต่อเนื่องก่อนเขียนลง SQLite กันรายการจากการเปิดแล้วปิดทันที
             if (pendingStarts) {
                 const candidate = pendingStarts.get(gameKey) ?? { activity, firstSeenAt: now };
                 if (now - candidate.firstSeenAt < minimumActivityMs) {
@@ -270,12 +273,13 @@ export function recordPresence(db, guildId, presence, { now = Date.now(), online
             db.prepare(`INSERT INTO participants (guild_id, user_id, opted_in_at, shared_at)
                 VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(guildId, userId, optedInAt, optedInAt);
             const previous = previousSession.get(guildId, userId, name, createdAt, createdAt);
-            const continued = previous?.end_reason != null;
-            const presenceKey = continued
+            const wasInterrupted = previous?.end_reason != null;
+            // Discord อาจส่งเวลาเริ่มเดิมหลังบอทกลับมา จึงแยกเซสชันใหม่ด้วยเวลาที่เริ่มเห็นอีกครั้ง
+            const presenceKey = wasInterrupted
                 ? Math.max(firstSeenAt, previous.presence_created_at + 1)
                 : previous?.presence_created_at ?? createdAt;
             insertSession.run(guildId, userId, name, presenceKey, startedAt,
-                hasStart ? 'game' : 'presence', firstSeenAt, now, Number(playedBefore || continued),
+                hasStart ? 'game' : 'presence', firstSeenAt, now, Number(playedBefore || wasInterrupted),
                 presenceKey === createdAt ? null : createdAt);
             pendingStarts?.delete(gameKey);
         }

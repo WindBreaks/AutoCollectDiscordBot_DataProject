@@ -172,6 +172,7 @@ setInterval(() => {
     }
     void refreshBoard();
 }, 15000).unref();
+// ตรวจเวลารอแม้ Discord จะไม่ได้ส่งสถานะใหม่เข้ามา
 setInterval(() => {
     const now = Date.now();
     if (!client.isReady() || now < pausedUntil) return;
