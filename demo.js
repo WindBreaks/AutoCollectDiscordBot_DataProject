@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ActivityType } from 'discord.js';
-import { openDatabase, recordPresence } from './database.js';
+import { endMissingSessions, openDatabase, recordPresence } from './database.js';
+import { boardMessage } from './board.js';
 
 const db = openDatabase(':memory:');
 const guildId = '100000000000000001';
@@ -24,11 +25,11 @@ const game = {
 
 recordPresence(db, guildId, presence([game]));
 check('No opt-in', 0, count());
-db.prepare('INSERT INTO participants VALUES (?, ?, ?)').run(guildId, userId, baseline);
+db.prepare('INSERT INTO participants (guild_id, user_id, opted_in_at) VALUES (?, ?, ?)')
+    .run(guildId, userId, baseline);
 recordPresence(db, guildId, presence([game], '100000000000000002'));
 recordPresence(db, guildId, presence([{ ...game, type: ActivityType.Listening }]));
-recordPresence(db, guildId, presence([{ ...game, timestamps: { start: baseline - 1 } }]));
-check('Other server, listening, and pre-opt-in activity skipped', 0, count());
+check('Other server and listening activity skipped', 0, count());
 
 for (let index = 0; index < 10; index += 1) {
     const offset = index * 3600000;
@@ -38,8 +39,9 @@ for (let index = 0; index < 10; index += 1) {
         created_at: game.created_at + offset,
         timestamps: index % 2 === 0 ? { start: game.timestamps.start + offset } : undefined,
     }]);
-    recordPresence(db, guildId, event);
-    recordPresence(db, guildId, event);
+    const now = game.created_at + offset;
+    recordPresence(db, guildId, event, { now });
+    recordPresence(db, guildId, event, { now });
 }
 check('Create 10 sessions and ignore duplicate updates', 10, count());
 
@@ -75,4 +77,33 @@ check('Delete one session', 9, count());
 db.prepare('DELETE FROM participants WHERE guild_id = ? AND user_id = ?').run(guildId, userId);
 recordPresence(db, guildId, presence([game]));
 check('Delete participant history and stop further logging', 0, count());
+
+const boardValues = (...args) => boardMessage(...args).embeds[0].description;
+const observedAt = baseline + 60000;
+db.prepare('INSERT INTO participants VALUES (?, ?, ?, ?)').run(guildId, userId, baseline, null);
+recordPresence(db, guildId, presence([game]), { now: observedAt, onlineSince: observedAt });
+check('Private session excluded from public board', false, boardValues(db, guildId).includes('Demo Quest'));
+db.prepare('UPDATE participants SET shared_at = ? WHERE guild_id = ? AND user_id = ?')
+    .run(observedAt, guildId, userId);
+const activeBoard = boardValues(db, guildId);
+check('Already running game is marked Started before tracking', true,
+    activeBoard.includes('**Start:** Started before tracking'));
+check('Live board shows Still Playing for End and Time', true,
+    activeBoard.includes('**End:** Still Playing\n**Time:** Still Playing'));
+check('Disconnected session awaits new presence', true,
+    boardValues(db, guildId, observedAt + 1).includes('Awaiting presence update'));
+recordPresence(db, guildId, presence([]), { now: observedAt + 180000 });
+endMissingSessions(db, guildId, observedAt + 240000);
+const endedBoard = boardValues(db, guildId);
+check('Stop records an end time and leaves unknown prior play duration', true,
+    endedBoard.includes('**End:** <t:') && endedBoard.includes('**Time:** Unknown'));
+const nextStart = observedAt + 240000;
+recordPresence(db, guildId, presence([{ ...game, created_at: nextStart, timestamps: { start: nextStart } }]),
+    { now: nextStart });
+recordPresence(db, guildId, presence([]), { now: nextStart + 180000 });
+endMissingSessions(db, guildId, nextStart + 240000);
+check('Completed session keeps final duration', true,
+    boardValues(db, guildId).includes('**Time:** 3 min'));
+db.prepare('UPDATE participants SET shared_at = NULL WHERE guild_id = ? AND user_id = ?').run(guildId, userId);
+check('Unshare removes public sessions', false, boardValues(db, guildId).includes('Demo Quest'));
 db.close();
