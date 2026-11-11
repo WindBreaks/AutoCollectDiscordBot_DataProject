@@ -9,6 +9,15 @@ function duration(milliseconds) {
 
 const timestamp = time => `<t:${Math.floor(time / 1000)}:f>`;
 
+export function stampBoardUpdate(message, now = Date.now(), offline = false) {
+    const time = Math.floor(now / 1000);
+    const cadence = offline ? '' : ' · Updates every 15 seconds';
+    const updateLine = `-# Last update: <t:${time}:T> (<t:${time}:R>)${cadence}`;
+    const embed = message.embeds[0];
+    embed.description = embed.description.replace('\n\n', `\n${updateLine}\n\n`);
+    return message;
+}
+
 function sessionFields(session, connectionSince) {
     const before = session.played_before || session.started_at < (session.shared_at ?? 0);
     const active = session.first_seen_at !== null && session.ended_at === null;

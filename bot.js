@@ -7,7 +7,7 @@ import {
 } from 'discord.js';
 import { clearSessions, closeInterruptedSessions, deleteSessionsByToken, endMissingSessions,
     minimumActivityMs, openDatabase, pauseDuration, recordPresence, saveBotHeartbeat } from './database.js';
-import { boardMessage } from './board.js';
+import { boardMessage, stampBoardUpdate } from './board.js';
 
 const { DISCORD_TOKEN: token, DISCORD_GUILD_ID: guildId, ACTIVITY_DB } = process.env;
 if (!token || !/^\d{17,20}$/.test(guildId ?? '')) {
@@ -61,7 +61,7 @@ async function refreshBoard(force = false) {
     try {
         const channel = await client.channels.fetch(board.channel_id);
         if (shuttingDown) return;
-        await channel.messages.edit(board.message_id, { ...message, allowedMentions: noMentions });
+        await channel.messages.edit(board.message_id, { ...stampBoardUpdate(message), allowedMentions: noMentions });
         lastBoardContent = serialized;
         return 'updated';
     } catch (error) {
@@ -172,7 +172,7 @@ setInterval(() => {
     } catch (error) {
         console.error('Could not save bot heartbeat:', error.message);
     }
-    void refreshBoard();
+    void refreshBoard(true);
 }, 15000).unref();
 setInterval(() => {
     const now = Date.now();
@@ -320,10 +320,11 @@ client.on(Events.InteractionCreate, async interaction => {
                 try {
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                     const payload = boardMessage(db, guildId, connectionSince, { ...boardView, pausedUntil });
-                    const message = await interaction.channel.send({ ...payload, allowedMentions: noMentions });
+                    const serialized = JSON.stringify(payload);
+                    const message = await interaction.channel.send({ ...stampBoardUpdate(payload), allowedMentions: noMentions });
                     db.prepare('INSERT INTO activity_boards VALUES (?, ?, ?)')
                         .run(guildId, message.channelId, message.id);
-                    lastBoardContent = JSON.stringify(payload);
+                    lastBoardContent = serialized;
                     await interaction.editReply(`[Live activity board posted](${message.url}).`);
                 } catch (error) {
                     console.error('Could not post activity board:', error.message);
@@ -391,7 +392,7 @@ async function shutdown() {
         if (board && client.token) {
             const message = boardMessage(db, guildId, connectionSince, { ...boardView, offline: true });
             await client.rest.patch(Routes.channelMessage(board.channel_id, board.message_id), {
-                body: { ...message, allowed_mentions: noMentions },
+                body: { ...stampBoardUpdate(message, Date.now(), true), allowed_mentions: noMentions },
                 signal: AbortSignal.timeout(5000),
             });
             console.log('Activity board marked offline before shutdown.');
