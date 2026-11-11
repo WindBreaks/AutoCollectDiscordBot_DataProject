@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
     Client, Events, GatewayIntentBits, GatewayDispatchEvents, MessageFlags, PermissionFlagsBits,
-    SlashCommandBuilder,
+    Routes, SlashCommandBuilder,
 } from 'discord.js';
 import { clearSessions, closeInterruptedSessions, deleteSessionsByToken, endMissingSessions,
     minimumActivityMs, openDatabase, pauseDuration, recordPresence, saveBotHeartbeat } from './database.js';
@@ -25,6 +25,7 @@ let pausedUntil = db.prepare('SELECT paused_until FROM activity_settings WHERE g
     .get(guildId)?.paused_until ?? 0;
 const noMentions = { parse: [] };
 let boardBusy = false;
+let shuttingDown = false;
 let boardRefreshPending = false;
 let forceBoardRefreshPending = false;
 let lastBoardContent;
@@ -44,7 +45,7 @@ function trackPresence(presence, options) {
 }
 
 async function refreshBoard(force = false) {
-    if (!client.isReady()) return;
+    if (shuttingDown || !client.isReady()) return;
     if (boardBusy) {
         boardRefreshPending = true;
         forceBoardRefreshPending ||= force;
@@ -59,6 +60,7 @@ async function refreshBoard(force = false) {
     boardBusy = true;
     try {
         const channel = await client.channels.fetch(board.channel_id);
+        if (shuttingDown) return;
         await channel.messages.edit(board.message_id, { ...message, allowedMentions: noMentions });
         lastBoardContent = serialized;
         return 'updated';
@@ -138,7 +140,7 @@ client.on(Events.ClientReady, async ready => {
 });
 
 client.on(Events.Raw, packet => {
-    if (Date.now() < pausedUntil) return;
+    if (shuttingDown || Date.now() < pausedUntil) return;
     const trackingSince = Math.max(onlineSince, pausedUntil);
     try {
         if (packet.t === GatewayDispatchEvents.PresenceUpdate && packet.d.guild_id === guildId) {
@@ -164,7 +166,7 @@ client.on(Events.ShardDisconnect, () => {
     pendingPresence.clear();
 });
 setInterval(() => {
-    if (!client.isReady()) return;
+    if (shuttingDown || !client.isReady()) return;
     try {
         saveBotHeartbeat(db, guildId);
     } catch (error) {
@@ -174,7 +176,7 @@ setInterval(() => {
 }, 15000).unref();
 setInterval(() => {
     const now = Date.now();
-    if (!client.isReady() || now < pausedUntil) return;
+    if (shuttingDown || !client.isReady() || now < pausedUntil) return;
     try {
         let changed = endMissingSessions(db, guildId, now) > 0;
         for (const { presence, options, pendingStarts } of pendingPresence.values()) {
@@ -190,6 +192,7 @@ setInterval(() => {
 }, 1000).unref();
 
 client.on(Events.InteractionCreate, async interaction => {
+    if (shuttingDown) return;
     if ((interaction.isButton() || interaction.isStringSelectMenu()) &&
         interaction.guildId === guildId && interaction.customId.startsWith('activity-board:')) {
         const board = db.prepare('SELECT message_id FROM activity_boards WHERE guild_id = ?').get(guildId);
@@ -377,14 +380,29 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 client.on(Events.Error, error => console.error('Discord client error:', error.message));
-function shutdown() {
+async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const deadline = setTimeout(() => process.exit(0), 6000).unref();
     try {
         if (client.isReady()) closeInterruptedSessions(db, guildId, Date.now());
-        db.close();
+        const board = db.prepare('SELECT channel_id, message_id FROM activity_boards WHERE guild_id = ?')
+            .get(guildId);
+        if (board && client.token) {
+            const message = boardMessage(db, guildId, connectionSince, { ...boardView, offline: true });
+            await client.rest.patch(Routes.channelMessage(board.channel_id, board.message_id), {
+                body: { ...message, allowed_mentions: noMentions },
+                signal: AbortSignal.timeout(5000),
+            });
+            console.log('Activity board marked offline before shutdown.');
+        }
     } catch (error) {
         console.error('Could not save sessions during shutdown:', error.message);
+    } finally {
+        clearTimeout(deadline);
+        db.close();
+        process.exit(0);
     }
-    process.exit(0);
 }
 process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);

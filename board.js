@@ -53,7 +53,7 @@ const sorts = {
 };
 
 export function boardMessage(db, guildId, connectionSince = 0,
-    { sort = 'recent', page = 0, pausedUntil = 0 } = {}) {
+    { sort = 'recent', page = 0, pausedUntil = 0, offline = false } = {}) {
     if (!Object.hasOwn(sorts, sort)) sort = 'recent';
     const sharedSessions = `
         FROM game_sessions AS s
@@ -80,9 +80,10 @@ export function boardMessage(db, guildId, connectionSince = 0,
         type: ComponentType.Button, style: ButtonStyle.Primary,
         custom_id: `activity-board:${name}:${target}`, label, disabled,
     });
-    const status = Date.now() < pausedUntil
+    const trackingStatus = Date.now() < pausedUntil
         ? `🟡 **Tracking paused** · Resumes <t:${Math.floor(pausedUntil / 1000)}:R>`
         : '🟢 **Currently tracking**';
+    const status = offline ? '🔴 **Currently offline**' : trackingStatus;
     return {
         content: null,
         embeds: [{
