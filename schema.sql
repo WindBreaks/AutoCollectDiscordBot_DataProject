@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS game_sessions (
     first_seen_at INTEGER,
     last_seen_at INTEGER,
     ended_at INTEGER,
+    end_reason TEXT,
+    reported_created_at INTEGER,
     missing_since INTEGER,
     token TEXT,
     played_before INTEGER NOT NULL DEFAULT 0 CHECK (played_before IN (0, 1)),
@@ -48,6 +50,11 @@ CREATE TABLE IF NOT EXISTS activity_boards (
 CREATE TABLE IF NOT EXISTS activity_settings (
     guild_id TEXT PRIMARY KEY,
     paused_until INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS bot_heartbeat (
+    guild_id TEXT PRIMARY KEY,
+    last_online_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS deleted_active_games (

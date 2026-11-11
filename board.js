@@ -19,6 +19,9 @@ function sessionFields(session, connectionSince) {
     if (active && session.last_seen_at >= connectionSince) {
         end = 'Still Playing';
         total = 'Still Playing';
+    } else if (session.end_reason === 'bot_offline' || session.end_reason === 'bot_shutdown') {
+        const reason = session.end_reason === 'bot_offline' ? 'Bot went offline' : 'Bot stopped';
+        end = `${reason} · Last seen ${timestamp(session.ended_at)}`;
     } else if (session.ended_at !== null) {
         end = timestamp(session.ended_at);
         if (session.end_estimated) end += ' (detected)';

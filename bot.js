@@ -5,8 +5,8 @@ import {
     Client, Events, GatewayIntentBits, GatewayDispatchEvents, MessageFlags, PermissionFlagsBits,
     SlashCommandBuilder,
 } from 'discord.js';
-import { clearSessions, deleteSessionsByToken, endMissingSessions, minimumActivityMs, openDatabase,
-    pauseDuration, recordPresence } from './database.js';
+import { clearSessions, closeInterruptedSessions, deleteSessionsByToken, endMissingSessions,
+    minimumActivityMs, openDatabase, pauseDuration, recordPresence, saveBotHeartbeat } from './database.js';
 import { boardMessage } from './board.js';
 
 const { DISCORD_TOKEN: token, DISCORD_GUILD_ID: guildId, ACTIVITY_DB } = process.env;
@@ -17,6 +17,7 @@ const path = ACTIVITY_DB || join(process.env.LOCALAPPDATA || homedir(),
     'discord-game-activity', 'activity.sqlite');
 mkdirSync(dirname(path), { recursive: true });
 const db = openDatabase(path);
+closeInterruptedSessions(db, guildId);
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildPresences] });
 const onlineSince = Date.now();
 let connectionSince = onlineSince;
@@ -125,6 +126,7 @@ const databaseCommand = new SlashCommandBuilder().setName('database')
 
 client.on(Events.ClientReady, async ready => {
     try {
+        saveBotHeartbeat(db, guildId);
         const guild = await ready.guilds.fetch(guildId);
         await guild.commands.create(command.toJSON());
         await guild.commands.create(databaseCommand.toJSON());
@@ -161,7 +163,15 @@ client.on(Events.ShardDisconnect, () => {
     connectionSince = Date.now();
     pendingPresence.clear();
 });
-setInterval(() => void refreshBoard(), 15000).unref();
+setInterval(() => {
+    if (!client.isReady()) return;
+    try {
+        saveBotHeartbeat(db, guildId);
+    } catch (error) {
+        console.error('Could not save bot heartbeat:', error.message);
+    }
+    void refreshBoard();
+}, 15000).unref();
 setInterval(() => {
     const now = Date.now();
     if (!client.isReady() || now < pausedUntil) return;
@@ -367,6 +377,18 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 client.on(Events.Error, error => console.error('Discord client error:', error.message));
+function shutdown() {
+    try {
+        if (client.isReady()) closeInterruptedSessions(db, guildId, Date.now());
+        db.close();
+    } catch (error) {
+        console.error('Could not save sessions during shutdown:', error.message);
+    }
+    process.exit(0);
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
+
 try {
     await client.login(token);
 } catch (error) {

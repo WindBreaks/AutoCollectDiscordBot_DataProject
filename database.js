@@ -100,6 +100,13 @@ export function openDatabase(path) {
     if (!db.prepare("PRAGMA table_info('game_sessions')").all().some(field => field.name === 'token')) {
         db.exec('ALTER TABLE game_sessions ADD COLUMN token TEXT');
     }
+    const sessionColumns = db.prepare("PRAGMA table_info('game_sessions')").all();
+    if (!sessionColumns.some(field => field.name === 'end_reason')) {
+        db.exec('ALTER TABLE game_sessions ADD COLUMN end_reason TEXT');
+    }
+    if (!sessionColumns.some(field => field.name === 'reported_created_at')) {
+        db.exec('ALTER TABLE game_sessions ADD COLUMN reported_created_at INTEGER');
+    }
     db.exec(`
         CREATE UNIQUE INDEX IF NOT EXISTS game_sessions_token ON game_sessions (token);
         CREATE TRIGGER IF NOT EXISTS game_sessions_generate_token AFTER INSERT ON game_sessions
@@ -114,6 +121,25 @@ export function openDatabase(path) {
     db.exec(`CREATE INDEX IF NOT EXISTS game_sessions_missing ON game_sessions (guild_id, missing_since)
         WHERE missing_since IS NOT NULL AND ended_at IS NULL`);
     return db;
+}
+
+export function saveBotHeartbeat(db, guildId, now = Date.now()) {
+    db.prepare(`
+        INSERT INTO bot_heartbeat VALUES (?, ?)
+        ON CONFLICT (guild_id) DO UPDATE SET last_online_at = excluded.last_online_at
+    `).run(guildId, now);
+}
+
+export function closeInterruptedSessions(db, guildId, stoppedAt) {
+    const reason = stoppedAt === undefined ? 'bot_offline' : 'bot_shutdown';
+    const lastOnline = stoppedAt ?? db.prepare('SELECT last_online_at FROM bot_heartbeat WHERE guild_id = ?')
+        .get(guildId)?.last_online_at;
+    if (lastOnline === undefined) return;
+    db.prepare(`
+        UPDATE game_sessions SET ended_at = max(started_at, last_seen_at, ?),
+            end_reason = ?, missing_since = NULL, end_estimated = 1
+        WHERE guild_id = ? AND ended_at IS NULL AND last_seen_at IS NOT NULL
+    `).run(lastOnline, reason, guildId);
 }
 
 export function endMissingSessions(db, guildId, now = Date.now()) {
@@ -159,14 +185,20 @@ export function recordPresence(db, guildId, presence, { now = Date.now(), online
     const insertGame = db.prepare('INSERT INTO games VALUES (?) ON CONFLICT DO NOTHING');
     const insertSession = db.prepare(`
         INSERT INTO game_sessions (guild_id, user_id, game_name, presence_created_at,
-            started_at, start_source, first_seen_at, last_seen_at, played_before)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            started_at, start_source, first_seen_at, last_seen_at, played_before, reported_created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (guild_id, user_id, game_name, presence_created_at) DO UPDATE SET
             first_seen_at = coalesce(game_sessions.first_seen_at, excluded.first_seen_at),
             last_seen_at = excluded.last_seen_at,
             played_before = CASE WHEN game_sessions.first_seen_at IS NULL
                 THEN excluded.played_before ELSE game_sessions.played_before END
         WHERE game_sessions.ended_at IS NULL
+    `);
+    const previousSession = db.prepare(`
+        SELECT presence_created_at, end_reason FROM game_sessions
+        WHERE guild_id = ? AND user_id = ? AND game_name = ?
+          AND (presence_created_at = ? OR reported_created_at = ?)
+        ORDER BY session_id DESC LIMIT 1
     `);
     const endSession = db.prepare(`
         UPDATE game_sessions SET ended_at = max(started_at, coalesce(missing_since, ?)),
@@ -237,8 +269,14 @@ export function recordPresence(db, guildId, presence, { now = Date.now(), online
             insertGame.run(name);
             db.prepare(`INSERT INTO participants (guild_id, user_id, opted_in_at, shared_at)
                 VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(guildId, userId, optedInAt, optedInAt);
-            insertSession.run(guildId, userId, name, createdAt, startedAt,
-                hasStart ? 'game' : 'presence', firstSeenAt, now, Number(playedBefore));
+            const previous = previousSession.get(guildId, userId, name, createdAt, createdAt);
+            const continued = previous?.end_reason != null;
+            const presenceKey = continued
+                ? Math.max(firstSeenAt, previous.presence_created_at + 1)
+                : previous?.presence_created_at ?? createdAt;
+            insertSession.run(guildId, userId, name, presenceKey, startedAt,
+                hasStart ? 'game' : 'presence', firstSeenAt, now, Number(playedBefore || continued),
+                presenceKey === createdAt ? null : createdAt);
             pendingStarts?.delete(gameKey);
         }
         for (const session of active) {
