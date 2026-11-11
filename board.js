@@ -80,13 +80,15 @@ export function boardMessage(db, guildId, connectionSince = 0,
         type: ComponentType.Button, style: ButtonStyle.Primary,
         custom_id: `activity-board:${name}:${target}`, label, disabled,
     });
+    const status = Date.now() < pausedUntil
+        ? `🟡 **Tracking paused** · Resumes <t:${Math.floor(pausedUntil / 1000)}:R>`
+        : '🟢 **Currently tracking**';
     return {
-        content: Date.now() < pausedUntil
-            ? `Recording paused until <t:${Math.floor(pausedUntil / 1000)}:F>.` : null,
+        content: null,
         embeds: [{
             title: 'Game Activity',
             color: 0x198754,
-            description: lines.join('\n\n') || 'No visible game sessions yet.',
+            description: `${status}\n\n${lines.join('\n\n') || 'No visible game sessions yet.'}`,
             footer: { text: `Page ${page + 1}/${lastPage + 1} · Total sessions: ${total}` },
         }],
         components: [{
