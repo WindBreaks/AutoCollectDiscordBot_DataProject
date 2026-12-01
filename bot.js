@@ -8,6 +8,7 @@ import {
 import { clearSessions, closeInterruptedSessions, deleteSessionsByToken, endMissingSessions,
     minimumActivityMs, openDatabase, pauseDuration, recordPresence, saveBotHeartbeat } from './database.js';
 import { boardMessage, stampBoardUpdate } from './board.js';
+import { exportActivityCsv } from './export.js';
 
 const { DISCORD_TOKEN: token, DISCORD_GUILD_ID: guildId, ACTIVITY_DB } = process.env;
 if (!token || !/^\d{17,20}$/.test(guildId ?? '')) {
@@ -117,6 +118,8 @@ const command = new SlashCommandBuilder().setName('activity').setDescription('Ma
 const databaseCommand = new SlashCommandBuilder().setName('database')
     .setDescription('Manage the activity database')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand(sub => sub.setName('export')
+        .setDescription('Download activity as CSV for Excel (Manage Server only)'))
     .addSubcommand(sub => sub.setName('clear')
         .setDescription('Clear all sessions or sessions that started on a specific date')
         .addStringOption(option => option.setName('date').setDescription('YYYY-MM-DD, Bangkok time')))
@@ -229,6 +232,21 @@ client.on(Events.InteractionCreate, async interaction => {
                 return;
             }
             switch (interaction.options.getSubcommand()) {
+                case 'export': {
+                    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+                    const exported = exportActivityCsv(db, guildId);
+                    if (exported.buffer.length > (interaction.attachmentSizeLimit ?? 10 * 1024 * 1024)) {
+                        await interaction.editReply('The export exceeds the attachment limit. Download the database through Railway CLI.');
+                        return;
+                    }
+                    const date = new Date().toISOString().slice(0, 10);
+                    await interaction.editReply({
+                        content: `Exported ${exported.count} sessions. Open the CSV in Excel. Times use Bangkok (UTC+7). Blank duration means unknown. User IDs are saved as text.`,
+                        files: [{ attachment: exported.buffer, name: `MDT-Activity-${date}.csv` }],
+                        allowedMentions: noMentions,
+                    });
+                    return;
+                }
                 case 'clear': {
                     const date = interaction.options.getString('date');
                     const deleted = clearSessions(db, guildId, date);
