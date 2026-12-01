@@ -119,7 +119,7 @@ const databaseCommand = new SlashCommandBuilder().setName('database')
     .setDescription('Manage the activity database')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand(sub => sub.setName('export')
-        .setDescription('Download activity as CSV for Excel (Manage Server only)'))
+        .setDescription('Download activity as CSV for Excel (Administrator only)'))
     .addSubcommand(sub => sub.setName('clear')
         .setDescription('Clear all sessions or sessions that started on a specific date')
         .addStringOption(option => option.setName('date').setDescription('YYYY-MM-DD, Bangkok time')))
@@ -233,6 +233,10 @@ client.on(Events.InteractionCreate, async interaction => {
             }
             switch (interaction.options.getSubcommand()) {
                 case 'export': {
+                    if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+                        await reply('Only server administrators can export activity data.');
+                        return;
+                    }
                     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                     const exported = exportActivityCsv(db, guildId);
                     if (exported.buffer.length > (interaction.attachmentSizeLimit ?? 10 * 1024 * 1024)) {
